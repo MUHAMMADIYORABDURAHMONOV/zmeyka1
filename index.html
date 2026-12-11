@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zmeyka Tanga Terish O‘yini</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b1120;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 12px;
+      gap: 10px;
+    }
+    .top-bar {
+      width: 100%;
+      max-width: 860px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .stats {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .pill {
+      background: #1e293b;
+      border: 1px solid #334155;
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 0.92rem;
+    }
+    .pill.coins { color: #facc15; border-color: rgba(250, 204, 21, 0.45); }
+    .pill.best { color: #38bdf8; border-color: rgba(56, 189, 248, 0.45); }
+    .pill.len { color: #4ade80; border-color: rgba(74, 222, 128, 0.45); }
+    select, button {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      padding: 6px 12px;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { border-color: #4ade80; }
+    canvas {
+      background: radial-gradient(circle at 50% 25%, #1e293b, #0f172a 72%);
+      border: 2px solid #334155;
+      border-radius: 14px;
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+    .help {
+      font-size: 0.85rem;
+      color: #cbd5e1;
+      text-align: center;
+    }
+    .buffs {
+      min-height: 22px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: #a78bfa;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <strong>🐍 ZMEYKA TANGA TERISH</strong>
+    <div class="stats">
+      <div class="pill coins">Tanga: <span id="score-val">0</span></div>
+      <div class="pill len">Uzunlik: <span id="len-val">1</span></div>
+      <div class="pill best">Rekord: <span id="best-val">0</span></div>
+      <div class="pill">Vaqt: <span id="time-val">60</span>s</div>
+      <select id="diff-select" title="Qiyinlik">
+        <option value="easy">Oson</option>
+        <option value="medium" selected>O‘rta</option>
+        <option value="hard">Qiyin</option>
+      </select>
+      <button id="sound-btn">🔊 ON</button>
+      <button id="restart-btn">↻ Qayta</button>
+    </div>
+  </div>
+
+  <div id="buffs-bar" class="buffs"></div>
+  <canvas id="game" width="860" height="450"></canvas>
+  <div class="help">
+    <b>Boshqaruv:</b> WASD yoki ← ↑ ↓ → — zmeykani boshqarish &nbsp;|&nbsp;
+    <b>🪙</b> +10 &amp; +1 bo‘g‘in &nbsp;|&nbsp;
+    <b>💎</b> +25 &amp; +2 bo‘g‘in &nbsp;|&nbsp;
+    <b>🧲</b> Magnit &nbsp;|&nbsp;
+    <b>🛡️</b> Qalqon &nbsp;|&nbsp;
+    <b>💣</b> To‘siq
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const scoreEl = document.getElementById("score-val");
+    const lenEl = document.getElementById("len-val");
+    const bestEl = document.getElementById("best-val");
+    const timeEl = document.getElementById("time-val");
+    const buffsEl = document.getElementById("buffs-bar");
+    const diffSelect = document.getElementById("diff-select");
+    const soundBtn = document.getElementById("sound-btn");
+    const restartBtn = document.getElementById("restart-btn");
+
+    const DIFF = {
+      easy:   { obsCount: 2, obsSpeed: 80, baseSpeed: 235 },
+      medium: { obsCount: 4, obsSpeed: 125, baseSpeed: 265 },
+      hard:   { obsCount: 7, obsSpeed: 175, baseSpeed: 300 }
+    };
+
+    let soundOn = true;
+    let audioCtx = null;
+
+    function getAudio() {
+      if (!soundOn) return null;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function beep(f1, f2, dur, type = "sine", vol = 0.18) {
+      const ctx = getAudio();
+      if (!ctx) return;
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f1, t);
+      if (f2) osc.frequency.exponentialRampToValueAtTime(Math.max(30, f2), t + dur);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.01);
+    }
+
+    const sfx = {
+      coin: (n) => beep(650 + Math.min(500, n * 25), 1150 + Math.min(500, n * 25), 0.09, "sine", 0.18),
+      gem: () => beep(900, 1480, 0.14, "triangle", 0.22),
+      power: () => beep(420, 960, 0.18, "sawtooth", 0.15),
+      shieldBreak: () => beep(520, 210, 0.14, "square", 0.16),
+      over: () => [392, 311, 246, 174].forEach((f, i) => setTimeout(() => beep(f, null, 0.2, "sawtooth", 0.18), i * 115))
+    };
+
+    const keys = {};
+    let bestScore = Number(localStorage.getItem("snakeCoinBest") || 0);
+    bestEl.textContent = String(bestScore);
+
+    const STEP = 14; // Iz tarixi qadami (px)
+    let snake, dir, pendingGrow, items, obstacles, particles;
+    let score, timeLeft, gameOver, endReason, spawnTimer, magnetTimer, shieldOn, invulnTimer;
+
+    function resetGame() {
+      const cfg = DIFF[diffSelect.value] || DIFF.medium;
+      const startX = canvas.width / 2;
+      const startY = canvas.height / 2;
+
+      snake = {
+        x: startX,
+        y: startY,
+        r: 14,
+        speed: cfg.baseSpeed,
+        trail: [{ x: startX, y: startY }],
+        segments: 1 // Faqat bosh (1), tanga yig‘gan sayin ko‘payadi!
+      };
+      dir = { x: 1, y: 0 };
+      pendingGrow = 0;
+
+      items = [];
+      obstacles = [];
+      particles = [];
+      score = 0;
+      timeLeft = 60;
+      gameOver = false;
+      endReason = "";
+      spawnTimer = 0;
+      magnetTimer = 0;
+      shieldOn = false;
+      invulnTimer = 0;
+
+      for (let i = 0; i < 8; i++) spawnItem();
+      for (let i = 0; i < cfg.obsCount; i++) spawnObstacle(cfg.obsSpeed);
+      updateHud();
+    }
+
+    function spawnItem() {
+      const roll = Math.random();
+      let kind = "coin";
+      if (roll > 0.86) kind = "gem";
+      else if (roll > 0.75) kind = "magnet";
+      else if (roll > 0.64) kind = "shield";
+
+      const pad = 42;
+      items.push({
+        kind,
+        x: pad + Math.random() * (canvas.width - pad * 2),
+        y: pad + Math.random() * (canvas.height - pad * 2),
+        r: kind === "gem" ? 13 : 11,
+        bob: Math.random() * Math.PI * 2,
+        life: 13
+      });
+    }
+
+    function spawnObstacle(speed) {
+      const ang = Math.random() * Math.PI * 2;
+      const pad = 60;
+      let x = pad + Math.random() * (canvas.width - pad * 2);
+      let y = pad + Math.random() * (canvas.height - pad * 2);
+      if (Math.hypot(x - snake.x, y - snake.y) < 130) {
+        x = 95;
+        y = 95;
+      }
+      obstacles.push({
+        x, y,
+        vx: Math.cos(ang) * speed,
+        vy: Math.sin(ang) * speed,
+        r: 15
+      });
+    }
+
+    function addSparkles(x, y, color, count = 10) {
+      for (let i = 0; i < count; i++) {
+        const ang = (Math.PI * 2 * i) / count + Math.random() * 0.3;
+        const spd = 60 + Math.random() * 130;
+        particles.push({
+          x, y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          life: 0.35,
+          maxLife: 0.35,
+          color
+        });
+      }
+    }
+
+    function finishGame(reason) {
+      if (gameOver) return;
+      gameOver = true;
+      endReason = reason;
+      if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem("snakeCoinBest", String(bestScore));
+      }
+      sfx.over();
+      updateHud();
+    }
+
+    function updateHud() {
+      scoreEl.textContent = String(score);
+      lenEl.textContent = String(snake.segments);
+      bestEl.textContent = String(bestScore);
+      timeEl.textContent = String(Math.max(0, Math.ceil(timeLeft)));
+
+      const active = [];
+      if (shieldOn) active.push("🛡️ Qalqon faol");
+      if (magnetTimer > 0) active.push(`🧲 Magnit: ${magnetTimer.toFixed(1)}s`);
+      buffsEl.textContent = active.join("   •   ");
+    }
+
+    function update(dt) {
+      if (gameOver) return;
+
+      timeLeft -= dt;
+      if (timeLeft <= 0) {
+        timeLeft = 0;
+        finishGame("VAQT TUGADI!");
+        return;
+      }
+
+      if (magnetTimer > 0) magnetTimer = Math.max(0, magnetTimer - dt);
+      if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - dt);
+
+      // Yo‘nalish (180 gradus burilishni bloklaymiz)
+      let nx = dir.x;
+      let ny = dir.y;
+      if ((keys["KeyA"] || keys["ArrowLeft"]) && dir.x !== 1) { nx = -1; ny = 0; }
+      else if ((keys["KeyD"] || keys["ArrowRight"]) && dir.x !== -1) { nx = 1; ny = 0; }
+      else if ((keys["KeyW"] || keys["ArrowUp"]) && dir.y !== 1) { nx = 0; ny = -1; }
+      else if ((keys["KeyS"] || keys["ArrowDown"]) && dir.y !== -1) { nx = 0; ny = 1; }
+      dir.x = nx;
+      dir.y = ny;
+
+      snake.x += dir.x * snake.speed * dt;
+      snake.y += dir.y * snake.speed * dt;
+
+      // Devor bilan to‘qnashuv
+      if (
+        snake.x < snake.r + 6 ||
+        snake.x > canvas.width - snake.r - 6 ||
+        snake.y < snake.r + 6 ||
+        snake.y > canvas.height - snake.r - 6
+      ) {
+        finishGame("DEVORGA URILDINGIZ!");
+        return;
+      }
+
+      // Izni yangilash
+      const lastPt = snake.trail[0];
+      if (Math.hypot(snake.x - lastPt.x, snake.y - lastPt.y) >= STEP) {
+        snake.trail.unshift({ x: snake.x, y: snake.y });
+        if (pendingGrow > 0) {
+          snake.segments += 1;
+          pendingGrow -= 1;
+        }
+        const neededTrail = snake.segments + 3;
+        if (snake.trail.length > neededTrail) {
+          snake.trail.length = neededTrail;
+        }
+      }
+
+      // O‘z tanasiga tegish (3-bo‘g‘indan boshlab tekshiramiz)
+      if (invulnTimer <= 0 && snake.segments >= 4) {
+        for (let i = 3; i < snake.segments; i++) {
+          const seg = snake.trail[i];
+          if (seg && Math.hypot(snake.x - seg.x, snake.y - seg.y) < snake.r * 0.78) {
+            if (shieldOn) {
+              shieldOn = false;
+              invulnTimer = 1.2;
+              sfx.shieldBreak();
+              addSparkles(snake.x, snake.y, "#22d3ee", 14);
+              break;
+            } else {
+              finishGame("O‘Z ZMEYKANGIZGA TEGDINGIZ!");
+              return;
+            }
+          }
+        }
+      }
+
+      // Buyumlar spawn
+      spawnTimer -= dt;
+      if (spawnTimer <= 0 && items.length < 18) {
+        spawnTimer = 0.75;
+        spawnItem();
+      }
+
+      // Buyumlarni olish
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        it.bob += dt * 5;
+        it.life -= dt;
+
+        if (magnetTimer > 0 && (it.kind === "coin" || it.kind === "gem")) {
+          const toX = snake.x - it.x;
+          const toY = snake.y - it.y;
+          const d = Math.hypot(toX, toY);
+          if (d < 230 && d > 1) {
+            it.x += (toX / d) * 340 * dt;
+            it.y += (toY / d) * 340 * dt;
+          }
+        }
+
+        if (Math.hypot(snake.x - it.x, snake.y - it.y) <= snake.r + it.r + 4) {
+          if (it.kind === "coin") {
+            score += 10;
+            pendingGrow += 1;
+            sfx.coin(snake.segments);
+            addSparkles(it.x, it.y, "#facc15", 10);
+          } else if (it.kind === "gem") {
+            score += 25;
+            pendingGrow += 2;
+            sfx.gem();
+            addSparkles(it.x, it.y, "#38bdf8", 14);
+          } else if (it.kind === "magnet") {
+            magnetTimer = 6.5;
+            sfx.power();
+            addSparkles(it.x, it.y, "#c084fc", 12);
+          } else if (it.kind === "shield") {
+            shieldOn = true;
+            sfx.power();
+            addSparkles(it.x, it.y, "#22d3ee", 12);
+          }
+
+          if (score > bestScore) {
+            bestScore = score;
+            localStorage.setItem("snakeCoinBest", String(bestScore));
+          }
+          items.splice(i, 1);
+          continue;
+        }
+
+        if (it.life <= 0) items.splice(i, 1);
+      }
+
+      // To‘siqlar
+      for (const ob of obstacles) {
+        ob.x += ob.vx * dt;
+        ob.y += ob.vy * dt;
+        if (ob.x < ob.r + 8 || ob.x > canvas.width - ob.r - 8) {
+          ob.vx *= -1;
+          ob.x = Math.max(ob.r + 8, Math.min(canvas.width - ob.r - 8, ob.x));
+        }
+        if (ob.y < ob.r + 8 || ob.y > canvas.height - ob.r - 8) {
+          ob.vy *= -1;
+          ob.y = Math.max(ob.r + 8, Math.min(canvas.height - ob.r - 8, ob.y));
+        }
+
+        if (invulnTimer <= 0 && Math.hypot(snake.x - ob.x, snake.y - ob.y) <= snake.r + ob.r - 2) {
+          if (shieldOn) {
+            shieldOn = false;
+            invulnTimer = 1.2;
+            sfx.shieldBreak();
+            addSparkles(snake.x, snake.y, "#22d3ee", 16);
+          } else {
+            finishGame("TO‘SIQQA URILDINGIZ!");
+            return;
+          }
+        }
+      }
+
+      // Zarralar
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life -= dt;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.92;
+        p.vy *= 0.92;
+      }
+
+      updateHud();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+      ctx.lineWidth = 1;
+      for (let x = 40; x < canvas.width; x += 40) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+      }
+      for (let y = 40; y < canvas.height; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+      }
+
+      if (magnetTimer > 0) {
+        ctx.strokeStyle = "rgba(192, 132, 252, 0.35)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(snake.x, snake.y, 125, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Buyumlar
+      for (const it of items) {
+        const yOff = Math.sin(it.bob) * 3;
+        ctx.save();
+        ctx.translate(it.x, it.y + yOff);
+
+        if (it.kind === "coin") {
+          ctx.fillStyle = "#facc15";
+          ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "#fef08a"; ctx.lineWidth = 2; ctx.stroke();
+        } else if (it.kind === "gem") {
+          ctx.fillStyle = "#38bdf8";
+          ctx.beginPath();
+          ctx.moveTo(0, -it.r); ctx.lineTo(it.r, 0); ctx.lineTo(0, it.r); ctx.lineTo(-it.r, 0);
+          ctx.closePath(); ctx.fill();
+        } else if (it.kind === "magnet") {
+          ctx.fillStyle = "#a855f7";
+          ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText("M", 0, 1);
+        } else {
+          ctx.fillStyle = "#06b6d4";
+          ctx.beginPath(); ctx.arc(0, 0, it.r, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#fff"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText("S", 0, 1);
+        }
+        ctx.restore();
+      }
+
+      // To‘siqlar
+      for (const ob of obstacles) {
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(ob.x, ob.y, ob.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#fecaca";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Zarralar
+      for (const p of particles) {
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      if (invulnTimer > 0 && Math.floor(invulnTimer * 16) % 2 === 0) {
+        ctx.globalAlpha = 0.55;
+      }
+
+      // Zmeyka dum bo‘g‘inlari (orqadan oldinga)
+      for (let i = snake.segments - 1; i >= 1; i--) {
+        const pt = snake.trail[Math.min(i, snake.trail.length - 1)];
+        const ratio = 1 - (i / Math.max(8, snake.segments + 3)) * 0.35;
+        ctx.fillStyle = i % 2 === 0 ? "#22c55e" : "#16a34a";
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, snake.r * 0.85 * ratio, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Zmeyka boshi
+      ctx.fillStyle = "#4ade80";
+      ctx.beginPath();
+      ctx.arc(snake.x, snake.y, snake.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = shieldOn ? "#22d3ee" : "#f8fafc";
+      ctx.lineWidth = shieldOn ? 4 : 2.5;
+      ctx.stroke();
+
+      // Ko‘zlar
+      ctx.fillStyle = "#052e16";
+      ctx.beginPath();
+      ctx.arc(snake.x + dir.x * 5 - dir.y * 4, snake.y + dir.y * 5 + dir.x * 4, 2.6, 0, Math.PI * 2);
+      ctx.arc(snake.x + dir.x * 5 + dir.y * 4, snake.y + dir.y * 5 - dir.x * 4, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      if (gameOver) {
+        ctx.fillStyle = "rgba(2, 6, 23, 0.74)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "900 32px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(endReason || "O‘YIN TUGADI!", canvas.width / 2, canvas.height / 2 - 24);
+        ctx.fillStyle = "#facc15";
+        ctx.font = "800 21px system-ui, sans-serif";
+        ctx.fillText(`Tanga: ${score}  •  Uzunlik: ${snake.segments}`, canvas.width / 2, canvas.height / 2 + 14);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "600 15px system-ui, sans-serif";
+        ctx.fillText("Qayta boshlash uchun '↻ Qayta' tugmasini bosing", canvas.width / 2, canvas.height / 2 + 48);
+      }
+    }
+
+    let prev = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener("keydown", (e) => { keys[e.code] = true; });
+    window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+    soundBtn.addEventListener("click", () => {
+      soundOn = !soundOn;
+      soundBtn.textContent = soundOn ? "🔊 ON" : "🔇 OFF";
+    });
+    diffSelect.addEventListener("change", resetGame);
+    restartBtn.addEventListener("click", resetGame);
+
+    resetGame();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
